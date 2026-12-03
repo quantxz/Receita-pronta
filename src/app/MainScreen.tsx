@@ -1,195 +1,146 @@
+import { useCallback, useEffect, useState } from 'react';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
+import { Busy, Button, Heading, Icon, LoadError, s } from '@/components/KitchenUI';
+import { Page } from '@/components/Page';
+import { RecipeCard } from '@/components/RecipeCard';
+import C from '@/constants/Colors';
+import { useRecipeData } from '@/hooks/useRecipeData';
+import { useSession } from '@/hooks/useSession';
+import { CacheService } from '@/Services/Cache/CacheService';
+import { Receita } from '@/interfaces/IReceitas';
 
-import {
-  StyleSheet,
-  View,
-  TextInput,
-  Text,
-  ScrollView,
-  Pressable,
-} from 'react-native';
-import { SideMenu } from '@/components/SideMenu';
+const PAGE_SIZE = 12;
 
-import SearchIcon from '../../assets/search-svgrepo-com.svg';
-import MenuIcon from '../../assets/menu-alt-1-svgrepo-com.svg';
-import Eye from '../../assets/eye-svgrepo-com.svg';
+function normalize(value: string) {
+  return value.trim().toLocaleLowerCase('pt-BR').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
 
-import { useEffect, useRef, useState } from 'react';
-import Colors from '@/constants/Colors';
-import { Texts } from '@/constants/Texts';
-import { Tomatos } from '@/constants/Tomatos';
-import { auth, db } from '../../data/firebase_config';
-import { FirebaseService } from '@/Services/firebase/Firebase_service';
-import { useRouter } from 'expo-router';
+function resultsTitle(searching: boolean, count?: number) {
+  if (!searching) return 'Para preparar em casa';
+  if (count === undefined) return 'Resultados';
+  return count === 1 ? '1 receita encontrada' : count + ' receitas encontradas';
+}
 
-type Receita = {
-  id: string;
-  nome: string;
-  prepareMode: string;
-};
+export default function MainScreen() {
+  const { name, firebaseService } = useSession();
+  const [search, setSearch] = useState('');
+  const [shown, setShown] = useState(PAGE_SIZE);
+  const term = normalize(search);
+  const searching = term.length > 0;
+  const cacheKey = searching ? 'receitas_todas' : 'receitas_inicio';
 
-export default function HomeScreen() {
-  const [text, onChangeText] = useState('');
-  const firebaseService = useRef<FirebaseService | null>(null);
-  const [receitas, setReceitas] = useState<Receita[]>([]);
-  const [menuVisible, setMenuVisible] = useState(false);
-  const router = useRouter();
+  const saveCache = useCallback(async (
+    recipes: Receita[] | undefined | null
+  ) => {
+    if (recipes == null) return;
 
-  useEffect(() => {
-    firebaseService.current = new FirebaseService(db, auth);
+    await CacheService.set<Receita[]>(cacheKey, recipes, 36 * 100000);
 
-    async function carregarReceitas() {
-      try {
-        const dados = await firebaseService.current?.getReceitas(6);
-        setReceitas((dados ?? []) as Receita[]);
-        console.log(dados);
-      } catch (error) {
-        console.error('Erro ao carregar receitas:', error);
-      }
-    }
+    console.log('Cache salvo com sucesso!');
+  }, [cacheKey]);
 
-    carregarReceitas();
-  }, []);
 
-  const abrirReceita = (id: string) => {
-    router.push({
-      pathname: '/Recipe',
-      params: { id: String(id) },
-    });
-  };
+  const loadRecipes = useCallback(async () => {
+    const recipes = await firebaseService.publicRecipes(
+      searching ? undefined : 3
+    );
 
-  const renderReceitas = (titulo: string) => (
-    <View style={styles.CardsContainers}>
-      <Text style={Texts.h1}>{titulo}</Text>
+    await saveCache(recipes);
 
-      {receitas.map((item) => (
-        <View key={String(item.id)} style={styles.card}>
-          <View style={styles.CardInfos}>
-            <Text style={Texts.Title}>
-              {item.nome}
-            </Text>
+    return recipes;
+  }, [firebaseService, searching, saveCache]);
 
-            <Text style={Texts.h2} numberOfLines={2}>
-              {item.prepareMode}
-            </Text>
-          </View>
 
-          <Pressable onPress={() => abrirReceita(item.id)}>
-            <Eye width={35} height={35} />
-          </Pressable>
-        </View>
-      ))}
-    </View>
+  const getRecipeInCache = useCallback(
+    () => CacheService.get<Receita[]>(cacheKey),
+    [cacheKey],
   );
 
+  const fetchRecipes = useCallback(async () => {
+    const recipes = await getRecipeInCache();
+
+    return recipes ?? await loadRecipes();;
+  }, [getRecipeInCache, loadRecipes]);
+
+  const { data, error, retry } = useRecipeData(fetchRecipes);
+  useFocusEffect(
+    useCallback(() => {
+      retry();
+    }, [retry])
+  );
+  const results = data?.filter(recipe => normalize(recipe.nome).includes(term));
+
+  const greeting = name ? 'Olá, ' + name.split(' ')[0] + '.' : 'Olá.';
+  const title = searching ? 'Buscar receitas' : greeting;
+  const subtitle = searching ? 'Encontre um preparo pelo nome.' : 'O que vamos preparar hoje?';
+  const emptyMessage = searching
+    ? 'Experimente outro nome de receita.'
+    : 'As receitas publicadas pela comunidade aparecem aqui.';
+
+  function updateSearch(value: string) {
+    setSearch(value);
+    setShown(PAGE_SIZE);
+  }
+
+
+
   return (
-    <View style={styles.MainScreen}>
-      <View style={Tomatos.decorations} pointerEvents="none">
-        <Text style={Tomatos.tomato1}>🍅</Text>
-        <Text style={Tomatos.tomato2}>🍅</Text>
-        <Text style={Tomatos.tomato3}>🍅</Text>
-        <Text style={Tomatos.tomato4}>🍅</Text>
-        <Text style={Tomatos.tomato5}>🍅</Text>
+    <Page title="Receita Pronta" tabs>
+      <Heading title={title} subtitle={subtitle} />
+
+      <View style={[s.input, s.row]}>
+        <Icon name="search" size={19} />
+        <TextInput
+          accessibilityLabel="Buscar pelo nome da receita"
+          placeholder="Buscar pelo nome da receita"
+          placeholderTextColor={C.muted}
+          value={search}
+          onChangeText={updateSearch}
+          returnKeyType="search"
+          style={[s.flex, styles.searchInput]}
+        />
       </View>
-      <SideMenu
-        visible={menuVisible}
-        onClose={() => setMenuVisible(false)}
-      />
-      <View style={styles.HeaderContainer}>
-        <Pressable onPress={() => setMenuVisible(true)}>
-          <MenuIcon width={35} height={35} />
-        </Pressable>
 
-        <View style={styles.SerchBar}>
-          <SearchIcon width={25} height={25} />
+      <View style={s.stack}>
+        <Text style={s.section}>{resultsTitle(searching, results?.length)}</Text>
 
-          <TextInput
-            style={styles.SearchInput}
-            value={text}
-            onChangeText={onChangeText}
-            placeholder="Pesquise por uma receita"
-          />
+        {error && <LoadError message={error} onRetry={retry} />}
+        {!error && !results && <Busy />}
+        {results?.length === 0 && <Text style={s.body}>{emptyMessage}</Text>}
+
+        {results?.slice(0, shown).map(recipe => (
+          <RecipeCard key={recipe.origem + recipe.id} recipe={recipe} />
+        ))}
+
+        {results && results.length > shown && (
+          <Button secondary onPress={() => setShown(shown + PAGE_SIZE)}>
+            Ver mais receitas
+          </Button>
+        )}
+      </View>
+
+      {searching ? (
+        <Button secondary onPress={() => updateSearch('')}>Limpar pesquisa</Button>
+      ) : (
+        <View style={s.herbCard}>
+          <Text style={s.section}>Seu caderno, em um só lugar.</Text>
+          <Text style={s.body}>Guarde suas receitas e volte a elas sempre que der vontade.</Text>
+
+          <Button secondary icon="book" onPress={() => router.navigate('/Receitas')}>
+            Ver minhas receitas
+          </Button>
         </View>
-      </View>
-
-      <ScrollView
-        style={styles.ContentContainer}
-        contentContainerStyle={styles.Content}
-        showsVerticalScrollIndicator={false}
-      >
-        {renderReceitas('Receitas mais vistas na semana')}
-        {renderReceitas('As mais bombadas')}
-      </ScrollView>
-    </View>
+      )}
+    </Page>
   );
 }
 
 const styles = StyleSheet.create({
-  MainScreen: {
-    flex: 1,
-    justifyContent: 'flex-start',
-    flexDirection: 'column',
-    alignItems: 'center',
-    paddingTop: '15%',
-    backgroundColor: Colors.background,
-  },
-
-  HeaderContainer: {
-    width: '100%',
-    height: '10%',
-    flexDirection: 'row',
-    gap: 15,
-    padding: 10,
-  },
-
-  SerchBar: {
-    width: '85%',
-    height: '70%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 15,
-    paddingLeft: 10,
-    borderWidth: 2,
-  },
-
-  SearchInput: {
-    color: '#000',
-    flex: 1,
-  },
-
-  ContentContainer: {
-    flex: 1,
-    width: '100%',
-  },
-
-  Content: {
-    padding: 15,
-    paddingBottom: 50,
-    gap: 35,
-  },
-
-  CardsContainers: {
-    width: '100%',
-    flexDirection: 'column',
-    padding: 5,
-    gap: 12,
-  },
-
-  card: {
-    width: '100%',
-    minHeight: 100,
-    flexDirection: 'row',
-    padding: 10,
-    alignItems: 'center',
-    gap: 15,
-    borderWidth: 2,
-    borderRadius: 15,
-    backgroundColor: Colors.surface,
-    borderColor: Colors.border,
-  },
-
-  CardInfos: {
-    flex: 1,
-    flexDirection: 'column',
-    padding: 5,
+  searchInput: {
+    fontFamily: 'Body',
+    color: C.text,
+    fontSize: 15,
+    paddingVertical: 1,
   },
 });

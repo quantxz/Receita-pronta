@@ -1,259 +1,169 @@
-import {
-  StyleSheet,
-  View,
-  ScrollView,
-  Text,
-  Pressable,
-  TextInput
-} from 'react-native';
-
-import MenuIcon from '../../assets/menu-alt-1-svgrepo-com.svg';
-import TrashIcon from '../../assets/trash-xmark-svgrepo-com.svg';
-
-import { useEffect, useRef, useState } from 'react';
-import { Texts } from '@/constants/Texts';
-import Colors from '@/constants/Colors';
+import { useCallback, useState } from 'react';
+import { Text, View } from 'react-native';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { Busy, Button, Field, Heading, LoadError, Notice, s } from '@/components/KitchenUI';
+import { IngredientList } from '@/components/IngredientList';
 import { IngredientModal } from '@/components/IngredientModal';
 import { SaveRecipeModal } from '@/components/SaveRecipeModal';
-import { SideMenu } from '@/components/SideMenu';
-import { FirebaseService } from '@/Services/firebase/Firebase_service';
-import { auth, db } from '../../data/firebase_config';
-import { Tomatos } from '@/constants/Tomatos';
+import { Page } from '@/components/Page';
+import { useRecipeData } from '@/hooks/useRecipeData';
+import { useSession } from '@/hooks/useSession';
+import type { Ingredientes, Receita, RecipeSource, Visibility } from '@/interfaces/IReceitas';
+import { CacheService } from '@/Services/Cache/CacheService';
 
-export default function ReceitasScreen() {
-  const [itens, setItens] = useState<any[]>([]);
+function Editor({ original }: { original?: Receita }) {
+    const { name, user, firebaseService } = useSession();
+    const [nome, setNome] = useState(original?.nome ?? '');
+    const [items, setItems] = useState<Ingredientes[]>(original?.ingredients ?? []);
+    const [minutos, setMinutos] = useState(original?.minutos ?? '');
+    const [porcoes, setPorcoes] = useState(original?.porcoes ?? '');
+    const [prepareMode, setPrepareMode] = useState(original?.prepareMode ?? '');
+    const [ingredient, setIngredient] = useState<Ingredientes | 'new' | null>(null);
+    const [visibility, setVisibility] = useState<Visibility | null>(null);
+    const [error, setError] = useState('');
 
-  const [ingredientModal, setIngredientModal] = useState(false);
-  const [saveRecipeModal, setsaveRecipeModal] = useState(false);
-  const [menuVisible, setMenuVisible] = useState(false);
-  const [prepareMode, setPrepareMode] = useState('');
+    const draft = { nome, ingredients: items, prepareMode, minutos, porcoes };
+    const isPublished = original?.visibility === 'publicada';
+    const subtitle = original ? 'Atualize os ingredientes e o modo de preparo.' : 'Do seu jeito, passo a passo.';
 
-  const firebaseService = useRef<FirebaseService | null>(null);
+    function review(next: Visibility) {
+        const message = firebaseService.recipeError(draft);
+        setError(message);
+        if (!message) setVisibility(next);
+    }
 
-  useEffect(() => {
-    firebaseService.current = new FirebaseService(db, auth);
-  }, []);
+    function removeIngredient() {
+        if (ingredient && ingredient !== 'new') {
+            setItems(items.filter(row => row.id !== ingredient.id));
+        }
+        setIngredient(null);
+    }
 
-  return (
-    <View style={styles.container}>
-      <SideMenu
-        visible={menuVisible}
-        onClose={() => setMenuVisible(false)}
-      />
-      <IngredientModal open={ingredientModal} setItens={setItens} setOpen={setIngredientModal} itens={itens} />
-      <SaveRecipeModal open={saveRecipeModal} itens={itens} setOpen={setsaveRecipeModal} dbService={firebaseService.current} prepareMode={prepareMode} />
-      <View style={Tomatos.decorations} pointerEvents="none">
-        <Text style={Tomatos.tomato1}>🍅</Text>
-        <Text style={Tomatos.tomato2}>🍅</Text>
-        <Text style={Tomatos.tomato3}>🍅</Text>
-        <Text style={Tomatos.tomato4}>🍅</Text>
-        <Text style={Tomatos.tomato5}>🍅</Text>
-      </View>
-      <View style={styles.header}>
-        <Pressable
-          style={styles.menu}
-          onPress={() => setMenuVisible(true)}
-          accessibilityRole="button"
-          accessibilityLabel="Abrir menu"
-        >
-          <MenuIcon width={35} height={35} />
-        </Pressable>
-      </View>
+    function saveIngredient(item: Ingredientes) {
+        if (ingredient === 'new') {
+            setItems([...items, item]);
+        } else {
+            setItems(items.map(row => row.id === item.id ? item : row));
+        }
+        setIngredient(null);
+    }
 
-      <ScrollView
-        style={styles.content}
-        contentContainerStyle={styles.contentInner}
-      >
-        <View style={styles.ingredientsContainer}>
-          <View style={styles.ingredients}>
-            {itens.map((ingredient: any, index) => (
-              <View style={styles.ingredientContainer} key={ingredient.id}>
-                <View style={styles.ingredient}>
-                  <Text style={Texts.IngredientTitle}>{ingredient.nome}</Text>
-                  <Text style={Texts.IngredientSubtitle}>{ingredient.quantia}g</Text>
+    async function saveRecipe(newName: string, correct: boolean) {
+        if (!visibility) return;
 
+        const result = await firebaseService.saveRecipe(
+            { ...draft, nome: newName },
+            visibility,
+            correct,
+            name,
+            original,
+        );
+        if (user?.uid) {
+            await CacheService.remove(`minhasreceitas_${user.uid}`);
+        }
+
+        if (
+            visibility === 'publicada' ||
+            original?.visibility === 'publicada'
+        ) {
+            await CacheService.remove('receitas_inicio');
+            await CacheService.remove('receitas_todas');
+        }
+        setVisibility(null);
+        router.replace({
+            pathname: '/Resultado',
+            params: {
+                id: result.id,
+                ...(result.correctionFailed ? { correcao: 'indisponivel' } : {}),
+            },
+        });
+    }
+
+    return (
+        <Page title={original ? 'Editar receita' : 'Criar receita'} tabs>
+            <Heading title={original ? 'Seu preparo' : 'Nova receita'} subtitle={subtitle} />
+            <Field label="Nome da receita" placeholder="Bolo caseiro" value={nome} onChangeText={setNome} />
+
+            <View style={s.row}>
+                <View style={s.flex}>
+                    <Field label="Tempo (min)" value={minutos} onChangeText={setMinutos} keyboardType="number-pad" placeholder="Opcional" />
                 </View>
-                <Pressable
-                  onPress={() => {
-                    setItens(prev =>
-                      prev.filter(item => item.id !== ingredient.id)
-                    );
-                  }}
-                >
-                  <TrashIcon width={35} height={35} />
-                </Pressable>
-              </View>
-            ))}
+                <View style={s.flex}>
+                    <Field label="Porções" value={porcoes} onChangeText={setPorcoes} keyboardType="number-pad" placeholder="Opcional" />
+                </View>
+            </View>
 
-            <Pressable
-              style={styles.AddButton}
-              onPress={() => setIngredientModal(true)}
-            >
-              <Text style={styles.AddButtonText}>
-                Adicionar ingrediente
-              </Text>
-            </Pressable>
-          </View>
+            <View style={s.stack}>
+                <View style={s.tight}>
+                    <Text style={s.section}>Ingredientes</Text>
+                    <Text style={s.body}>Quantidades (g)</Text>
+                </View>
+                <IngredientList items={items} onEdit={setIngredient} />
+                <Button secondary icon="plus" onPress={() => setIngredient('new')}>Adicionar ingrediente</Button>
+            </View>
 
-        </View>
-      </ScrollView>
+            <Field
+                label="Modo de preparo"
+                placeholder="Descreva cada etapa do preparo…"
+                multiline
+                value={prepareMode}
+                onChangeText={setPrepareMode}
+            />
 
-      <View style={styles.PrepareMode}>
-        <TextInput style={styles.PrepareModeInput}
-          multiline={true}
-          textAlignVertical="top"
-          value={prepareMode}
-          onChangeText={setPrepareMode}
-          placeholder="Descreva o modo de preparo..." />
-      </View>
+            <View style={s.tight}>
+                <Notice text={error} />
+                <View style={s.row}>
+                    <View style={s.flex}>
+                        <Button onPress={() => review('privada')}>{isPublished ? 'Tornar privada' : 'Salvar'}</Button>
+                    </View>
+                    <View style={s.flex}>
+                        <Button secondary onPress={() => review('publicada')}>{isPublished ? 'Salvar publicada' : 'Publicar'}</Button>
+                    </View>
+                </View>
+                <Text style={s.body}>Receitas privadas ficam só no seu caderno.</Text>
+            </View>
 
-      <View style={styles.SaveButtonsContainer}>
-
-        <Pressable
-          style={styles.SaveButton}
-          onPress={() => setsaveRecipeModal(true)}
-        >
-          <Text style={styles.SaveButtonText}>
-            Salvar receita
-          </Text>
-        </Pressable>
-
-        <Pressable
-          style={styles.SaveButton}
-          onPress={() => setsaveRecipeModal(true)}
-        >
-          <Text style={styles.SaveButtonText}>
-            Salvar e publicar receita
-          </Text>
-        </Pressable>
-
-      </View>
-
-    </View >
-  );
+            {ingredient && (
+                <IngredientModal
+                    item={ingredient === 'new' ? undefined : ingredient}
+                    items={items}
+                    onClose={() => setIngredient(null)}
+                    onDelete={removeIngredient}
+                    onSave={saveIngredient}
+                />
+            )}
+            {visibility && (
+                <SaveRecipeModal nome={nome} visibility={visibility} onClose={() => setVisibility(null)} onSave={saveRecipe} />
+            )}
+        </Page>
+    );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: Colors.background,
-    padding: 10,
-  },
+function EditExisting({ id, source }: { id: string; source: RecipeSource }) {
+    const { firebaseService } = useSession();
+    const loadRecipe = useCallback(() => firebaseService.getRecipe(id, source), [firebaseService, id, source]);
+    const { data: recipe, error, retry } = useRecipeData(loadRecipe);
 
-  header: {
-    height: 70,
-    justifyContent: "center",
-    alignItems: "flex-start",
-  },
+    if (recipe && firebaseService.canEdit(recipe)) {
+        return <Editor original={recipe} />;
+    }
 
-  content: {
-    flex: 1,
-  },
-  menu: {
-    position: "absolute",
-    top: 30,
-    left: 15
-  },
+    return (
+        <Page title="Editar receita" back>
+            {error && <LoadError message={error} onRetry={retry} />}
+            {!error && recipe === undefined && <Busy />}
+            {recipe !== undefined && (
+                <Heading title="Edição indisponível" subtitle="Somente quem criou esta receita pode alterá-la." />
+            )}
+        </Page>
+    );
+}
 
-  contentInner: {
-    paddingVertical: 15,
-    alignItems: "center",
-  },
+export default function NewRecipeScreen() {
+    const { id, origem } = useLocalSearchParams<{ id?: string; origem?: string }>();
 
-  ingredientsContainer: {
-    width: "100%",
-    borderRadius: 15,
-    padding: 15,
-    alignItems: "stretch",
-  },
+    if (!id) return <Editor />;
 
-  ingredients: {
-    width: "100%",
-    flexDirection: "column",
-    gap: 15,
-  },
-
-  ingredientContainer: {
-    width: "100%",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-
-  ingredient: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 50,
-    borderRadius: 15,
-    padding: "5",
-    paddingLeft: "15",
-    backgroundColor: Colors.surface,
-    alignItems: "flex-start",
-    justifyContent: "center",
-    color: Colors.primary
-  },
-
-  AddButton: {
-    width: "100%",
-    minHeight: 50,
-    backgroundColor: Colors.button,
-    borderRadius: 15,
-    padding: 12,
-    alignItems: "center",
-    marginTop: 25
-  },
-
-  AddButtonText: {
-    color: "#FFFFFF",
-    fontSize: 16,
-    fontWeight: "600",
-  },
-
-  PrepareMode: {
-    width: "100%",
-    minHeight: 200,
-    backgroundColor: Colors.deep,
-    borderRadius: 15,
-    marginBottom: 20,
-    borderWidth: 1.5,
-    borderColor: "#11111146"
-  },
-
-  PrepareModeInput: {
-    flex: 1,
-    justifyContent: "flex-start",
-    alignItems: "flex-start",
-    textAlign: "start"
-  },
-
-  SaveButtonsContainer: {
-    width: "100%",
-    minHeight: 100,
-    marginBottom: 15,
-    flexDirection: "row",
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 12,
-    gap: 10
-  },
-
-  SaveButton: {
-    width: "50%",
-    minHeight: 65,
-    backgroundColor: Colors.button,
-    borderRadius: 15,
-    padding: 12,
-    alignItems: "center",
-    justifyContent: "center",
-    textAlign: "center"
-  },
-
-  SaveButtonText: {
-    color: "#FFFFFF",
-    fontSize: 16,
-    fontWeight: "600",
-    alignItems: "center",
-    justifyContent: "center",
-    textAlign: "center"
-  },
-});
+    const source = origem === 'arquivo' ? 'arquivo' : 'caderno';
+    return <EditExisting key={id} id={id} source={source} />;
+}

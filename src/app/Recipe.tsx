@@ -1,274 +1,73 @@
-import { StyleSheet, View, ScrollView, Text, Pressable, TextInput } from 'react-native';
-import MenuIcon from '../../assets/menu-alt-1-svgrepo-com.svg';
-import TrashIcon from '../../assets/trash-xmark-svgrepo-com.svg';
+import { useCallback, useState } from 'react';
+import { Text, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { Busy, Button, Heading, LoadError, s } from '@/components/KitchenUI';
+import { IngredientList } from '@/components/IngredientList';
+import { Page } from '@/components/Page';
+import { recipeSummary, openRecipe } from '@/components/RecipeCard';
+import { ShareRecipe } from '@/components/ShareRecipe';
+import { useRecipeData } from '@/hooks/useRecipeData';
+import { useSession } from '@/hooks/useSession';
 
-import { useEffect, useRef, useState } from 'react';
-import { Texts } from '@/constants/Texts';
-import Colors from '@/constants/Colors';
-import AppTabs from '@/components/app-tabs';
-import { IngredientModal } from '@/components/IngredientModal';
-import { SaveRecipeModal } from '@/components/SaveRecipeModal';
-import { FirebaseService } from '@/Services/firebase/Firebase_service';
-import { auth, db } from '../../data/firebase_config';
-import { Tomatos } from '@/constants/Tomatos';
-import { useLocalSearchParams } from 'expo-router';
-import { SideMenu } from '@/components/SideMenu';
+export default function RecipeScreen() {
+    const { id, origem } = useLocalSearchParams<{ id?: string; origem?: string }>();
+    const { firebaseService } = useSession();
+    const [sharing, setSharing] = useState(false);
+    const source = origem === 'caderno' ? 'caderno' : 'arquivo';
 
-export default function ReceitasScreen() {
-    const { id } = useLocalSearchParams<{ id?: string }>();
+    const loadRecipe = useCallback(async () => {
+        if (!id) return null;
+        return firebaseService.getRecipe(id, source);
+    }, [firebaseService, id, source]);
 
-    const [itens, setItens] = useState<any[]>([]);
-
-    const [ingredientModal, setIngredientModal] = useState(false);
-    const [saveRecipeModal, setsaveRecipeModal] = useState(false);
-    const [menuVisible, setMenuVisible] = useState(false);
-    const [prepareMode, setPrepareMode] = useState("");
-
-    const firebaseService = useRef<FirebaseService | null>(null);
-
-    useEffect(() => {
-        if (!id) return;
-
-        firebaseService.current = new FirebaseService(db, auth);
-
-        async function carregarReceita() {
-            try {
-                const data: any = await firebaseService.current?.getReceita(id);
-
-                if (!data) return;
-
-                setItens(data.ingredientes ?? []);
-                setPrepareMode(data.prepareMode ?? "");
-
-                console.log(data);
-            } catch (error) {
-                console.error("Erro ao carregar receita:", error);
-            }
-        }
-
-        carregarReceita();
-    }, [id]);
+    const { data: recipe, error, retry } = useRecipeData(loadRecipe);
+    const mine = !!recipe && firebaseService.canEdit(recipe);
 
     return (
-        <View style={styles.container}>
-            <SideMenu
-                visible={menuVisible}
-                onClose={() => setMenuVisible(false)}
-            />
-            <IngredientModal open={ingredientModal} setItens={setItens} setOpen={setIngredientModal} itens={itens} />
-            <SaveRecipeModal open={saveRecipeModal} itens={itens} setOpen={setsaveRecipeModal} dbService={firebaseService.current} prepareMode={prepareMode} />
-            <View style={Tomatos.decorations} pointerEvents="none">
-                <Text style={Tomatos.tomato1}>🍅</Text>
-                <Text style={Tomatos.tomato2}>🍅</Text>
-                <Text style={Tomatos.tomato3}>🍅</Text>
-                <Text style={Tomatos.tomato4}>🍅</Text>
-                <Text style={Tomatos.tomato5}>🍅</Text>
-            </View>
-            <View style={styles.header}>
-                <Pressable
-                    style={styles.menu}
-                    onPress={() => setMenuVisible(true)}
-                    accessibilityRole="button"
-                    accessibilityLabel="Abrir menu"
-                >
-                    <MenuIcon width={35} height={35} />
-                </Pressable>
-            </View>
+        <Page title={mine ? 'Sua receita' : 'Receita'} back>
+            {error && <LoadError message={error} onRetry={retry} />}
+            {!error && recipe === undefined && <Busy />}
+            {recipe === null && <Heading title="Receita indisponível" />}
 
-            <ScrollView
-                style={styles.content}
-                contentContainerStyle={styles.contentInner}
-            >
-                <View style={styles.ingredientsContainer}>
-                    <View style={styles.ingredients}>
-                        {itens.map((ingredient: any, index) => (
-                            <View style={styles.ingredientContainer} key={ingredient.id}>
-                                <View style={styles.ingredient}>
-                                    <Text style={Texts.IngredientTitle}>{ingredient.nome}</Text>
-                                    <Text style={Texts.IngredientSubtitle}>{ingredient.quantia}g</Text>
-
-                                </View>
-                                <Pressable
-                                    onPress={() => {
-                                        setItens(prev =>
-                                            prev.filter(item => item.id !== ingredient.id)
-                                        );
-                                    }}
-                                >
-                                    <TrashIcon width={35} height={35} />
-                                </Pressable>
-                            </View>
-                        ))}
-
-                        <Pressable
-                            style={styles.AddButton}
-                            onPress={() => setIngredientModal(true)}
-                        >
-                            <Text style={styles.AddButtonText}>
-                                Adicionar ingrediente
-                            </Text>
-                        </Pressable>
+            {recipe && (
+                <>
+                    <View style={s.tight}>
+                        <Text style={s.kicker}>
+                            {recipe.visibility === 'privada' ? 'Privada · Só você' : 'Receita da comunidade'}
+                        </Text>
+                        <Heading title={recipe.nome} subtitle={recipe.autor ? 'Por ' + recipe.autor : undefined} />
+                        <Text style={s.label}>{recipeSummary(recipe)}</Text>
                     </View>
 
-                </View>
-            </ScrollView>
+                    <View style={s.stack}>
+                        <Text style={s.section}>Ingredientes</Text>
+                        <IngredientList items={recipe.ingredients} />
+                    </View>
 
-            <View style={styles.PrepareMode}>
-                <TextInput style={styles.PrepareModeInput}
-                    multiline={true}
-                    textAlignVertical="top"
-                    value={prepareMode}
-                    onChangeText={setPrepareMode}
-                    placeholder="Descreva o modo de preparo..." />
-            </View>
+                    <View style={s.stack}>
+                        <Text style={s.section}>Modo de preparo</Text>
+                        <Text selectable style={s.body}>{recipe.prepareMode}</Text>
+                    </View>
 
-            <View style={styles.SaveButtonsContainer}>
+                    <View style={s.flex} />
 
-                <Pressable
-                    style={styles.SaveButton}
-                    onPress={() => setsaveRecipeModal(true)}
-                >
-                    <Text style={styles.SaveButtonText}>
-                        Salvar receita
-                    </Text>
-                </Pressable>
+                    <View style={s.stack}>
+                        <View style={s.row}>
+                            {mine && (
+                                <View style={s.flex}>
+                                    <Button secondary onPress={() => openRecipe(recipe, true)}>Editar receita</Button>
+                                </View>
+                            )}
+                            <View style={s.flex}>
+                                <Button onPress={() => setSharing(true)}>Compartilhar</Button>
+                            </View>
+                        </View>
+                        <Button secondary onPress={() => router.navigate('/Receitas')}>Minhas receitas</Button>
+                    </View>
 
-                <Pressable
-                    style={styles.SaveButton}
-                    onPress={() => setsaveRecipeModal(true)}
-                >
-                    <Text style={styles.SaveButtonText}>
-                        Salvar e publicar receita
-                    </Text>
-                </Pressable>
-
-            </View>
-
-        </View >
+                    {sharing && <ShareRecipe recipe={recipe} onClose={() => setSharing(false)} />}
+                </>
+            )}
+        </Page>
     );
 }
-
-const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: Colors.background,
-        padding: 10,
-    },
-
-    header: {
-        height: 70,
-        justifyContent: "center",
-        alignItems: "flex-start",
-    },
-
-    content: {
-        flex: 1,
-    },
-    menu: {
-        position: "absolute",
-        top: 30,
-        left: 15
-    },
-
-    contentInner: {
-        paddingVertical: 15,
-        alignItems: "center",
-    },
-
-    ingredientsContainer: {
-        width: "100%",
-        borderRadius: 15,
-        padding: 15,
-        alignItems: "stretch",
-    },
-
-    ingredients: {
-        width: "100%",
-        flexDirection: "column",
-        gap: 15,
-    },
-
-    ingredientContainer: {
-        width: "100%",
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 10,
-    },
-
-    ingredient: {
-        flex: 1,
-        minWidth: 0,
-        minHeight: 50,
-        borderRadius: 15,
-        padding: "5",
-        paddingLeft: "15",
-        backgroundColor: Colors.surface,
-        alignItems: "flex-start",
-        justifyContent: "center",
-        color: Colors.primary
-    },
-
-    AddButton: {
-        width: "100%",
-        minHeight: 50,
-        backgroundColor: Colors.button,
-        borderRadius: 15,
-        padding: 12,
-        alignItems: "center",
-        marginTop: 25
-    },
-
-    AddButtonText: {
-        color: "#FFFFFF",
-        fontSize: 16,
-        fontWeight: "600",
-    },
-
-    PrepareMode: {
-        width: "100%",
-        minHeight: 200,
-        backgroundColor: Colors.deep,
-        borderRadius: 15,
-        marginBottom: 20,
-        borderWidth: 1.5,
-        borderColor: "#11111146"
-    },
-
-    PrepareModeInput: {
-        flex: 1,
-        justifyContent: "flex-start",
-        alignItems: "flex-start",
-        textAlign: "start"
-    },
-
-    SaveButtonsContainer: {
-        width: "100%",
-        minHeight: 100,
-        marginBottom: 15,
-        flexDirection: "row",
-        justifyContent: "center",
-        alignItems: "center",
-        padding: 12,
-        gap: 10
-    },
-
-    SaveButton: {
-        width: "50%",
-        minHeight: 65,
-        backgroundColor: Colors.button,
-        borderRadius: 15,
-        padding: 12,
-        alignItems: "center",
-        justifyContent: "center",
-        textAlign: "center"
-    },
-
-    SaveButtonText: {
-        color: "#FFFFFF",
-        fontSize: 16,
-        fontWeight: "600",
-        alignItems: "center",
-        justifyContent: "center",
-        textAlign: "center"
-    },
-});

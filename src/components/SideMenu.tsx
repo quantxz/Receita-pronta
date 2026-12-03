@@ -1,150 +1,82 @@
+import { useState } from 'react';
+import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { router } from 'expo-router';
+import { useSession } from '@/hooks/useSession';
+import { Brand, Button, IconButton, Notice, s } from './KitchenUI';
+import C from '@/constants/Colors';
+import { CacheService } from '@/Services/Cache/CacheService';
 
-import React, { useEffect, useRef } from 'react';
-import {
-    Modal,
-    View,
-    Text,
-    Pressable,
-    StyleSheet,
-    ScrollView,
-} from 'react-native';
-import { useRouter, type Href } from 'expo-router';
-import Colors from '@/constants/Colors';
-import { Animated, Dimensions } from 'react-native';
-type SideMenuProps = {
-    visible: boolean;
-    onClose: () => void;
-};
+export const destinations = [
+    { path: '/MainScreen', label: 'Início', icon: 'home' },
+    { path: '/Receitas', label: 'Minhas receitas', icon: 'book' },
+    { path: '/NewRecipeScreen', label: 'Criar', icon: 'plus' },
+] as const;
 
-export function SideMenu({ visible, onClose }: SideMenuProps) {
-    const router = useRouter();
-    const MENU_WIDTH = Dimensions.get('window').width * 0.78;
+const menuItems = [
+    ...destinations,
+    { path: '/Perfil', label: 'Meu perfil', icon: 'person' },
+] as const;
 
-    const slideAnim = useRef(new Animated.Value(-MENU_WIDTH)).current;
+export function Logout() {
+    const { firebaseService } = useSession();
+    const [error, setError] = useState('');
 
-    useEffect(() => {
-        Animated.timing(slideAnim, {
-            toValue: visible ? 0 : -MENU_WIDTH,
-            duration: 300,
-            useNativeDriver: true,
-        }).start();
-    }, [visible, slideAnim]);
-
-
-    const navegar = (rota: Href) => {
-        onClose();
-        router.push(rota);
-    };
+    async function logout() {
+        try {
+            await CacheService.clear();
+            await firebaseService.logout();
+        } catch {
+            setError('Não foi possível sair da conta. Tente novamente.');
+        }
+    }
 
     return (
-        <Modal
-            visible={visible}
-            transparent
-            animationType="none"
-            onRequestClose={onClose}
-            statusBarTranslucent
-        >
-            <View style={styles.overlay}>
-                <Animated.View
-                    style={[
-                        styles.menu,
-                        {
-                            transform: [{ translateX: slideAnim }],
-                        },
-                    ]}
-                >
-                    <View style={styles.header}>
-                        <Text style={styles.title}>🍅 Receita Pronta</Text>
-
-                        <Pressable onPress={onClose}>
-                            <Text style={styles.close}>✕</Text>
-                        </Pressable>
-                    </View>
-
-                    <ScrollView contentContainerStyle={styles.options}>
-                        <Pressable
-                            style={styles.option}
-                            onPress={() => navegar('/')}
-                        >
-                            <Text style={styles.optionText}>🏠 Início</Text>
-                        </Pressable>
-
-                        <Pressable
-                            style={styles.option}
-                            onPress={() => navegar('/Receitas')}
-                        >
-                            <Text style={styles.optionText}>📖 Minhas receitas</Text>
-                        </Pressable>
-
-                        <Pressable
-                            style={styles.option}
-                            onPress={() => navegar('/NewRecipeScreen')}
-                        >
-                            <Text style={styles.optionText}>➕ Criar receita</Text>
-                        </Pressable>
-
-                        <Pressable
-                            style={styles.option}
-                            onPress={() => navegar('/Perfil')}
-                        >
-                            <Text style={styles.optionText}>👤 Meu perfil</Text>
-                        </Pressable>
-                    </ScrollView>
-                </Animated.View>
-
-                <Pressable
-                    style={styles.backdrop}
-                    onPress={onClose}
-                />
-            </View>
-        </Modal >
+        <View style={s.tight}>
+            <Notice text={error} />
+            <Button secondary onPress={logout}>Sair da conta</Button>
+        </View>
     );
 }
 
-const styles = StyleSheet.create({
-    overlay: {
-        flex: 1,
-        flexDirection: 'row',
-        backgroundColor: 'rgba(0,0,0,0.5)',
-    },
-    menu: {
-        width: '78%',
-        maxWidth: 320,
-        height: '100%',
-        backgroundColor: Colors.surface,
-        paddingTop: 55,
-        paddingHorizontal: 20,
-    },
-    backdrop: {
-        flex: 1,
-    },
-    header: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        marginBottom: 35,
-    },
-    title: {
-        fontSize: 22,
-        fontWeight: 'bold',
-        color: Colors.text ?? '#344E41',
-    },
-    close: {
-        fontSize: 25,
-        color: '#344E41',
-    },
-    options: {
-        gap: 12,
-    },
-    option: {
-        paddingVertical: 17,
-        paddingHorizontal: 15,
-        borderRadius: 12,
-        backgroundColor: Colors.secondary,
-    },
-    optionText: {
-        fontSize: 17,
-        fontWeight: '500',
-        color: '#344E41',
-    },
-});
+export function SideMenu({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+    const { name, user } = useSession();
+
+    function navigate(path: (typeof menuItems)[number]['path']) {
+        onClose();
+        router.navigate(path);
+    }
+
+    return (
+        <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+            <View style={[s.overlay, { flexDirection: 'row' }]}>
+                <SafeAreaView accessibilityViewIsModal style={{ width: '83%', maxWidth: 360, backgroundColor: C.background }}>
+                    <ScrollView contentContainerStyle={s.content}>
+                        <View style={s.spread}>
+                            <Brand />
+                            <IconButton icon="close" label="Fechar menu" onPress={onClose} />
+                        </View>
+
+                        <View style={s.herbCard}>
+                            <Text style={s.label}>{name}</Text>
+                            <Text style={s.body}>{user?.email}</Text>
+                        </View>
+
+                        <View style={s.stack}>
+                            {menuItems.map(item => (
+                                <Button key={item.path} secondary icon={item.icon} onPress={() => navigate(item.path)}>
+                                    {item.label === 'Criar' ? 'Criar receita' : item.label}
+                                </Button>
+                            ))}
+                        </View>
+
+                        <View style={s.flex} />
+                        <Logout />
+                    </ScrollView>
+                </SafeAreaView>
+
+                <Pressable accessible={false} style={s.flex} onPress={onClose} />
+            </View>
+        </Modal>
+    );
+}
