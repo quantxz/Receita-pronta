@@ -63,7 +63,7 @@ export function IngredientModal({ item, items, onSave, onDelete, onClose }: Ingr
             unidade,
         });
     }
-    
+
     return (
         <Dialog title={item ? 'Editar ingrediente' : 'Adicionar ingrediente'} onClose={onClose}>
             <Text style={s.body}>Informe o nome e a quantidade.</Text>
@@ -82,7 +82,9 @@ export function IngredientModal({ item, items, onSave, onDelete, onClose }: Ingr
 
                 <View style={s.flex}>
                     <Text>Unidade de medida</Text>
-                    <Picker selectedValue={unidade} onValueChange={setUnidade} mode="dropdown">
+                    <Picker selectedValue={unidade} onValueChange={setUnidade} mode="dropdown"
+                        style={{ color: '#000' }}
+                        dropdownIconColor="#000">
                         <Picker.Item label="Gramas" value="g" />
                         <Picker.Item label="Quilos" value="kg" />
                         <Picker.Item label="Mililitros" value="ml" />

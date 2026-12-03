@@ -5,4 +5,4 @@ mudar a lupa da mainscreen para preto dnv, e aumentar o fontSize do input de pes
 Fazer uma tela de minhas receitas ----- FEITO
 fazer a search bar funcionar ----- FEITO
 
-Criar um cache para deixar as receitas salvas depois de carregar uma vez, para nao ficar 30sec carregando toda vez que mudar de tela
+Criar um cache para deixar as receitas salvas depois de carregar uma vez, para nao ficar 30sec carregando toda vez que mudar de tela ----- FEITO

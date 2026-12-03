@@ -12,11 +12,13 @@ import {
     doc,
     getDoc,
     getDocs,
+    increment,
     limit,
     query,
     runTransaction,
     serverTimestamp,
     setDoc,
+    updateDoc,
     where,
     type CollectionReference,
     type Firestore,
@@ -54,16 +56,16 @@ export class FirebaseService {
         return this.auth.currentUser;
     }
 
-    onAuthChange(listener: (user: User | null) => void) {
+    public onAuthChange(listener: (user: User | null) => void) {
         return onAuthStateChanged(this.auth, listener);
     }
 
-    async loginUser({ email, password }: loginUserDto) {
+    public async loginUser({ email, password }: loginUserDto) {
         const { user } = await signInWithEmailAndPassword(this.auth, email.trim(), password);
         return user;
     }
 
-    async registerUser({ email, name, password }: registerUserDto) {
+    public async registerUser({ email, name, password }: registerUserDto) {
         const { user } = await createUserWithEmailAndPassword(this.auth, email.trim(), password);
         const displayName = name.trim();
 
@@ -75,17 +77,17 @@ export class FirebaseService {
         return user;
     }
 
-    logout() {
+    public logout() {
         return signOut(this.auth);
     }
 
-    async getProfileName(uid: string) {
+    public async getProfileName(uid: string) {
         const profile = await getDoc(doc(this.db, 'usuarios', uid));
         const name = profile.data()?.name;
         return typeof name === 'string' ? name.trim() : '';
     }
 
-    async publicRecipes(max?: number): Promise<Receita[]> {
+    public async publicRecipes(max?: number): Promise<Receita[]> {
         const limits = max ? [limit(max)] : [];
         const published = query(this.notebook, where('visibility', '==', 'publicada'), ...limits);
         const archived = query(this.archive, ...limits);
@@ -99,7 +101,7 @@ export class FirebaseService {
         return max ? recipes.slice(0, max) : recipes;
     }
 
-    async myRecipes(): Promise<Receita[]> {
+    public async myRecipes(): Promise<Receita[]> {
         const user = this.currentUser;
         if (!user) {
             throw new Error('Entre na sua conta.');
@@ -110,7 +112,7 @@ export class FirebaseService {
         return snapshot.docs.map(document => this.readRecipe(document, 'caderno'));
     }
 
-    async getRecipe(id: string, origem: RecipeSource): Promise<Receita | null> {
+    public async getRecipe(id: string, origem: RecipeSource): Promise<Receita | null> {
         const recipes = origem === 'arquivo' ? this.archive : this.notebook;
         const snapshot = await getDoc(doc(recipes, id));
 
@@ -126,12 +128,12 @@ export class FirebaseService {
         return recipe;
     }
 
-    canEdit(recipe: Receita): boolean {
+    public canEdit(recipe: Receita): boolean {
         const user = this.currentUser;
         return user !== null && recipe.origem === 'caderno' && recipe.ownerId === user.uid;
     }
 
-    recipeError(draft: RecipeDraft): string {
+    public recipeError(draft: RecipeDraft): string {
         if (!draft.nome.trim()) {
             return 'Dê um nome à receita.';
         }
@@ -150,7 +152,7 @@ export class FirebaseService {
         return '';
     }
 
-    async saveRecipe(
+    public async saveRecipe(
         draft: RecipeDraft,
         visibility: Visibility,
         correct: boolean,
@@ -211,13 +213,29 @@ export class FirebaseService {
         return { id: ref.id, correctionFailed };
     }
 
-    async publishRecipe(recipe: Receita) {
+    public async publishRecipe(recipe: Receita) {
         const user = this.currentUser;
         if (!user || !this.canEdit(recipe)) {
             throw new Error('Somente o dono pode publicar esta receita.');
         }
 
         await this.updateOwnedRecipe(recipe.id, user.uid, { visibility: 'publicada' });
+    }
+
+    public async likeRecipe(id: string): Promise<void> {
+        const ref = doc(this.notebook, id);
+
+        await updateDoc(ref, {
+            likes: increment(1)
+        });
+    }
+
+    public async unlikeRecipe(id: string): Promise<void> {
+        const ref = doc(this.notebook, id);
+
+        await updateDoc(ref, {
+            likes: increment(-1)
+        });
     }
 
     private async updateOwnedRecipe(id: string, uid: string, fields: RecipeChanges) {
