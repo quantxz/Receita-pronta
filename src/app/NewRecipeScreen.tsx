@@ -62,13 +62,6 @@ function Editor({ original }: { original?: Receita }) {
             await CacheService.remove(`minhasreceitas_${user.uid}`);
         }
 
-        if (
-            visibility === 'publicada' ||
-            original?.visibility === 'publicada'
-        ) {
-            await CacheService.remove('receitas_inicio');
-            await CacheService.remove('receitas_todas');
-        }
         setVisibility(null);
         router.replace({
             pathname: '/Resultado',

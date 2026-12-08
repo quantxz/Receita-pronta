@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { Text, View } from 'react-native';
-import { router, useFocusEffect } from 'expo-router';
+import { router } from 'expo-router';
 import { Page } from '@/components/Page';
 import { Busy, Button, Heading, LoadError, s } from '@/components/KitchenUI';
 import { RecipeCard } from '@/components/RecipeCard';
@@ -50,11 +50,6 @@ export default function Receitas() {
     }, [getRecipeInCache, loadRecipes]);
 
     const { data: recipes, error, retry } = useRecipeData(fetchRecipes);
-    useFocusEffect(
-        useCallback(() => {
-            retry();
-        }, [retry])
-    );
     const [shown, setShown] = useState(12);
 
     return (

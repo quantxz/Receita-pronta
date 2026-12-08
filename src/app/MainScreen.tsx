@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, StyleSheet, Text, TextInput, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Busy, Button, Heading, Icon, LoadError, s } from '@/components/KitchenUI';
 import { Page } from '@/components/Page';
 import { RecipeCard } from '@/components/RecipeCard';
 import C from '@/constants/Colors';
-import { useRecipeData } from '@/hooks/useRecipeData';
 import { useSession } from '@/hooks/useSession';
 import { CacheService } from '@/Services/Cache/CacheService';
 import { Receita } from '@/interfaces/IReceitas';
@@ -28,47 +27,49 @@ export default function MainScreen() {
   const [shown, setShown] = useState(PAGE_SIZE);
   const term = normalize(search);
   const searching = term.length > 0;
-  const cacheKey = searching ? 'receitas_todas' : 'receitas_inicio';
+  const [feed, setFeed] = useState<{ data?: Receita[]; error?: string }>({});
+  const [revision, setRevision] = useState(0);
 
-  const saveCache = useCallback(async (
-    recipes: Receita[] | undefined | null
-  ) => {
-    if (recipes == null) return;
+  useEffect(() => {
+    // Remove as listas públicas gravadas pelas versões anteriores do app.
+    void Promise.all(['receitas_inicio', 'receitas_todas'].map(key => CacheService.remove(key)))
+      .catch(() => console.warn('Falha ao limpar o cache antigo de receitas.'));
+  }, []);
 
-    await CacheService.set<Receita[]>(cacheKey, recipes, 36 * 100000);
+  useFocusEffect(useCallback(() => {
+    let stop: (() => void) | undefined;
+    let generation = 0;
 
-    console.log('Cache salvo com sucesso!');
-  }, [cacheKey]);
+    function sync(active: boolean) {
+      const version = ++generation;
+      stop?.();
+      stop = undefined;
+      setFeed({});
+      if (active) {
+        stop = firebaseService.watchPublicRecipes(
+          searching ? undefined : 3,
+          data => { if (version === generation) setFeed({ data }); },
+          () => {
+            if (version === generation) {
+              setFeed({ error: 'Não foi possível confirmar as receitas públicas. Verifique sua conexão.' });
+            }
+          },
+        );
+      }
+    }
 
+    sync(AppState.currentState !== 'background' && AppState.currentState !== 'inactive');
+    const subscription = AppState.addEventListener('change', state => sync(state === 'active'));
+    return () => {
+      generation++;
+      subscription.remove();
+      stop?.();
+      setFeed({});
+    };
+  }, [firebaseService, searching, revision]));
 
-  const loadRecipes = useCallback(async () => {
-    const recipes = await firebaseService.publicRecipes(
-      searching ? undefined : 3
-    );
-
-    await saveCache(recipes);
-
-    return recipes;
-  }, [firebaseService, searching, saveCache]);
-
-
-  const getRecipeInCache = useCallback(
-    () => CacheService.get<Receita[]>(cacheKey),
-    [cacheKey],
-  );
-
-  const fetchRecipes = useCallback(async () => {
-    const recipes = await getRecipeInCache();
-
-    return recipes ?? await loadRecipes();;
-  }, [getRecipeInCache, loadRecipes]);
-
-  const { data, error, retry } = useRecipeData(fetchRecipes);
-  useFocusEffect(
-    useCallback(() => {
-      retry();
-    }, [retry])
-  );
+  const { data, error } = feed;
+  const retry = () => setRevision(value => value + 1);
   const results = data?.filter(recipe => normalize(recipe.nome).includes(term));
 
   const greeting = name ? 'Olá, ' + name.split(' ')[0] + '.' : 'Olá.';

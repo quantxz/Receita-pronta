@@ -2,6 +2,7 @@ import { Stack } from 'expo-router';
 import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
 import { SessionProvider, useSession } from '@/hooks/useSession';
+import { PrivateRecipeDialog } from '@/components/RecipeCard';
 import { Busy } from '@/components/KitchenUI';
 import { FirebaseService } from '@/Services/firebase/Firebase_service';
 import { auth, db } from '../../data/firebase_config';
@@ -42,6 +43,7 @@ function Routes() {
                     <Stack.Screen name="Resultado" />
                 </Stack.Protected>
             </Stack>
+            {user && <PrivateRecipeDialog key={user.uid} />}
         </>
     );
 }

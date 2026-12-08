@@ -12,6 +12,9 @@ import {
     doc,
     getDoc,
     getDocs,
+    getDocFromServer,
+    onSnapshot,
+    type QuerySnapshot,
     increment,
     limit,
     query,
@@ -29,6 +32,7 @@ import type { registerUserDto } from '@/DTOs/User-Register-DTO';
 import type { loginUserDto } from '@/DTOs/User-login-DTO';
 import type { Receita, RecipeDraft, RecipeSource, Visibility } from '@/interfaces/IReceitas';
 import { questGemini } from '../AI/GeminiService';
+import { FirebaseApp } from 'firebase/app';
 
 interface RecipeChanges {
     visibility: Visibility;
@@ -46,11 +50,14 @@ export class FirebaseService {
     constructor(
         private readonly db: Firestore,
         private readonly auth: Auth,
-        private readonly correctText: (prompt: string) => Promise<string> = questGemini,
+        private readonly correctText: (
+            prompt: string
+        ) => Promise<string> = questGemini
     ) {
         this.notebook = collection(db, 'receitasDoCaderno');
         this.archive = collection(db, 'receitas');
     }
+
 
     get currentUser() {
         return this.auth.currentUser;
@@ -87,18 +94,51 @@ export class FirebaseService {
         return typeof name === 'string' ? name.trim() : '';
     }
 
-    public async publicRecipes(max?: number): Promise<Receita[]> {
-        const limits = max ? [limit(max)] : [];
-        const published = query(this.notebook, where('visibility', '==', 'publicada'), ...limits);
-        const archived = query(this.archive, ...limits);
+    public watchPublicRecipes(
+        max: number | undefined,
+        onRecipes: (recipes: Receita[]) => void,
+        onUnavailable: () => void,
+    ) {
+        const published = query(this.notebook, where('visibility', '==', 'publicada'));
+        const archived = max ? query(this.archive, limit(max)) : this.archive;
+        let current: Receita[] | undefined;
+        let previous: Receita[] | undefined;
 
-        const [current, previous] = await Promise.all([getDocs(published), getDocs(archived)]);
-        const recipes = [
-            ...current.docs.map(snapshot => this.readRecipe(snapshot, 'caderno')),
-            ...previous.docs.map(snapshot => this.readRecipe(snapshot, 'arquivo')),
-        ];
+        function receive(source: RecipeSource, snapshot: QuerySnapshot) {
+            let recipes: Receita[] | undefined;
+            if (!snapshot.metadata.fromCache) {
+                const docs = [...snapshot.docs];
+                if (source === 'caderno') {
+                    const createdAt = (doc: QueryDocumentSnapshot) => doc.get('criadoEm')?.toMillis?.() ?? 0;
+                    docs.sort((a, b) => createdAt(b) - createdAt(a));
+                }
+                recipes = docs.map(doc => read(doc, source));
+            }
+            if (source === 'caderno') current = recipes;
+            else previous = recipes;
 
-        return max ? recipes.slice(0, max) : recipes;
+            if (current && previous) {
+                const all = [...current, ...previous];
+                onRecipes(max ? all.slice(0, max) : all);
+            } else if (snapshot.metadata.fromCache) {
+                onUnavailable();
+            }
+        }
+
+        const read = (doc: QueryDocumentSnapshot, source: RecipeSource) => this.readRecipe(doc, source);
+        const options = { includeMetadataChanges: true };
+        const stopCurrent = onSnapshot(published, options, s => receive('caderno', s), () => {
+            current = undefined;
+            onUnavailable();
+        });
+        const stopPrevious = onSnapshot(archived, options, s => receive('arquivo', s), () => {
+            previous = undefined;
+            onUnavailable();
+        });
+        return () => {
+            stopCurrent();
+            stopPrevious();
+        };
     }
 
     public async myRecipes(): Promise<Receita[]> {
@@ -114,7 +154,7 @@ export class FirebaseService {
 
     public async getRecipe(id: string, origem: RecipeSource): Promise<Receita | null> {
         const recipes = origem === 'arquivo' ? this.archive : this.notebook;
-        const snapshot = await getDoc(doc(recipes, id));
+        const snapshot = await getDocFromServer(doc(recipes, id));
 
         if (!snapshot.exists()) {
             return null;
